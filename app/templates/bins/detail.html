@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ bin.name }}{% endblock %}
+{% block content %}
+<div class="animate-fade-in">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+    <div class="min-w-0">
+      <a href="{{ url_for('bins.list_bins') }}" class="text-sm text-surface-500 hover:text-primary-600 mb-2 inline-block touch-manipulation">← Bins</a>
+      <h1 class="text-xl sm:text-3xl font-bold text-surface-900 break-words">{{ bin.name }}</h1>
+      <p class="text-surface-500 break-words">{{ bin.location }}</p>
+    </div>
+    <form method="post" action="{{ url_for('bins.refresh', bin_id=bin.id) }}" class="w-full sm:w-auto">
+      <button type="submit" class="w-full sm:w-auto rounded-lg bg-primary-500 px-4 py-2.5 min-h-[44px] text-white font-medium hover:bg-primary-600 text-sm touch-manipulation">Refresh from ESP32</button>
+    </form>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+    <div class="lg:col-span-2 bg-white rounded-2xl border border-surface-200 shadow-sm p-6">
+      <h2 class="font-semibold text-surface-900 mb-4">Current status</h2>
+      <div class="flex flex-wrap items-center gap-6">
+        <div class="flex items-center gap-2">
+          <span class="status-dot status-{{ status }}"></span>
+          <span class="font-medium capitalize">{{ status }}</span>
+        </div>
+        {% if fill_level is not none %}
+        <div class="flex-1 w-full min-w-0">
+          <div class="flex justify-between text-sm text-surface-500 mb-1">
+            <span>Fill level</span>
+            <span>{{ fill_level }}%</span>
+          </div>
+          <div class="h-3 rounded-full bg-surface-200 overflow-hidden">
+            <div class="h-full rounded-full transition-all duration-500
+              {% if status == 'empty' %}bg-green-500
+              {% elif status == 'half' %}bg-amber-500
+              {% else %}bg-red-500{% endif %}" style="width: {{ fill_level }}%"></div>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+      <p class="text-sm text-surface-400 mt-4">
+        {% if last_reading and last_reading.recorded_at %}
+          Last update: {{ last_reading.recorded_at.strftime('%b %d, %Y at %H:%M') }}
+        {% else %}
+          No readings yet. Use "Refresh from ESP32" or let the device send data via API.
+        {% endif %}
+      </p>
+    </div>
+    <div class="bg-white rounded-2xl border border-surface-200 shadow-sm p-6">
+      <h2 class="font-semibold text-surface-900 mb-2">ESP32</h2>
+      <p class="text-sm text-surface-500 break-all">{{ bin.esp32_ip }}</p>
+      <a href="{{ url_for('bins.edit', bin_id=bin.id) }}" class="text-sm font-medium text-primary-600 hover:underline mt-2 inline-block">Edit bin</a>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-surface-200 shadow-sm p-4 sm:p-6 overflow-hidden">
+    <h2 class="font-semibold text-surface-900 mb-4">Waste level over time</h2>
+    <div class="h-56 min-h-[200px] sm:h-80 w-full max-w-full">
+      <canvas id="levelChart" aria-label="Waste level history"></canvas>
+    </div>
+    <p class="text-xs text-surface-400 mt-3">Historical readings (last 50). New data appears when ESP32 sends updates or you click Refresh.</p>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+(function() {
+  const readings = {{ readings | tojson }};
+  const labels = readings.map(r => {
+    const d = r.recorded_at ? new Date(r.recorded_at) : null;
+    return d ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+  });
+  const data = readings.map(r => r.fill_level != null ? r.fill_level : 0);
+
+  const ctx = document.getElementById('levelChart').getContext('2d');
+  new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: labels,
+      datasets: [{
+        label: 'Fill level %',
+        data: data,
+        borderColor: '#10b981',
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        fill: true,
+        tension: 0.3,
+        pointRadius: data.length <= 20 ? 4 : 2,
+        pointBackgroundColor: '#10b981'
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: {
+          min: 0,
+          max: 100,
+          ticks: { stepSize: 25 },
+          grid: { color: 'rgba(0,0,0,0.06)' }
+        },
+        x: {
+          grid: { display: false }
+        }
+      },
+      plugins: {
+        legend: { display: false }
+      }
+    }
+  });
+})();
+</script>
+{% endblock %}

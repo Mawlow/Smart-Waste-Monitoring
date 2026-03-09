@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>{% block title %}Smart Waste Monitoring{% endblock %} | IoT Waste System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: { 50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7', 400: '#34d399', 500: '#10b981', 600: '#059669', 700: '#047857', 800: '#065f46', 900: '#064e3b' },
+            surface: { 50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1', 400: '#94a3b8', 500: '#64748b', 600: '#475569', 700: '#334155', 800: '#1e293b', 900: '#0f172a' }
+          },
+          fontFamily: { sans: ['DM Sans', 'system-ui', 'sans-serif'] }
+        }
+      }
+    }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'DM Sans', system-ui, sans-serif; }
+    .card-hover { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+    .card-hover:hover { transform: translateY(-2px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1); }
+    .animate-fade-in { animation: fadeIn 0.3s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .status-empty { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .status-half { background: #eab308; box-shadow: 0 0 8px #eab308; }
+    .status-full { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .status-unknown { background: #94a3b8; }
+    .blurry-bg-wrapper { position: relative; min-height: 100%; }
+    .blurry-bg-wrapper .blurry-bg-image {
+      position: absolute; inset: 0; z-index: 0;
+      background-image: var(--blurry-bg-url);
+      background-size: cover; background-position: center; background-repeat: no-repeat;
+      filter: blur(24px); opacity: 0.35;
+    }
+    .blurry-bg-wrapper .blurry-bg-content { position: relative; z-index: 10; }
+    .dashboard-bar { width: 100%; min-width: 0; }
+    .dashboard-bar-track { height: 200px; background: #e2e8f0; border-radius: 12px; position: relative; overflow: hidden; display: flex; align-items: flex-end; }
+    .dashboard-bar-fill { width: 100%; border-radius: 12px; transition: height 0.5s ease; position: relative; box-shadow: inset 0 2px 4px rgba(0,0,0,0.06); }
+    .dashboard-bar-fill::after { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: inherit; filter: brightness(1.1); border-radius: 12px 12px 0 0; }
+    .dashboard-bar.bar-empty .dashboard-bar-fill { background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%); }
+    .dashboard-bar.bar-half .dashboard-bar-fill { background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%); }
+    .dashboard-bar.bar-full .dashboard-bar-fill { background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%); }
+    .dashboard-bar.bar-unknown .dashboard-bar-fill { background: linear-gradient(180deg, #94a3b8 0%, #64748b 100%); }
+    .bin-circle-chart { width: 56px; height: 56px; border-radius: 50%; flex-shrink: 0; }
+    @media (max-width: 767px) {
+      .bin-circle-chart.bin-circle-chart-phone { width: 88px; height: 88px; }
+    }
+    .bin-circle-chart.chart-empty { background: conic-gradient(#22c55e 0% var(--fill, 0%), #e2e8f0 var(--fill, 0%) 100%); }
+    .bin-circle-chart.chart-half { background: conic-gradient(#f59e0b 0% var(--fill, 0%), #e2e8f0 var(--fill, 0%) 100%); }
+    .bin-circle-chart.chart-full { background: conic-gradient(#ef4444 0% var(--fill, 0%), #e2e8f0 var(--fill, 0%) 100%); }
+    .bin-circle-chart.chart-unknown { background: conic-gradient(#94a3b8 0% var(--fill, 0%), #e2e8f0 var(--fill, 0%) 100%); }
+    @supports (padding: env(safe-area-inset-top)) {
+      .safe-area-inset-top { padding-top: env(safe-area-inset-top); }
+    }
+    .sidebar-backdrop { transition: opacity 0.2s ease; opacity: 0; pointer-events: none; }
+    .sidebar-backdrop.sidebar-open { opacity: 1; pointer-events: auto; }
+    .sidebar-drawer { transition: transform 0.25s ease-out; }
+    .sidebar-drawer.open { transform: translateX(0); }
+    @media (min-width: 768px) {
+      .sidebar-backdrop.sidebar-open { opacity: 0; pointer-events: none; }
+      .sidebar-drawer.open { transform: translateX(-100%); }
+    }
+  </style>
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="bg-surface-50 text-surface-800 antialiased min-h-screen min-h-[100dvh]">
+  {% block body %}
+  <header class="bg-white border-b border-surface-200 shadow-sm sticky top-0 z-40 safe-area-inset-top">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+      <div class="flex justify-between items-center h-14 sm:h-16 gap-2">
+        <a href="{{ url_for('main.dashboard') if current_user.is_authenticated else url_for('main.index') }}" class="text-base sm:text-xl font-semibold text-primary-600 flex items-center gap-1.5 min-w-0 shrink">
+          <span class="text-xl sm:text-2xl shrink-0">🗑️</span>
+          <span class="truncate hidden sm:inline">Smart Waste Monitoring</span>
+          <span class="truncate sm:hidden">Smart Waste</span>
+        </a>
+        <div class="flex items-center gap-1 shrink-0">
+          {% if current_user.is_authenticated %}
+          <div class="relative" id="nav-notification-wrap">
+            <button type="button" id="nav-notification-btn" class="relative p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center text-surface-500 hover:text-surface-700 hover:bg-surface-100 rounded-lg transition touch-manipulation" aria-label="Bin notifications" aria-expanded="false" aria-haspopup="true">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m-6 0H9" /></svg>
+              {% if notification_count > 0 %}
+              <span class="absolute top-1 right-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">{{ notification_count }}</span>
+              {% endif %}
+            </button>
+            <div id="nav-notification-dropdown" class="absolute right-0 mt-1 w-[min(280px,90vw)] max-h-[70vh] overflow-y-auto rounded-lg border border-surface-200 bg-white py-2 shadow-lg z-50 hidden" role="menu">
+              <p class="px-3 py-1.5 text-xs font-semibold text-surface-500 uppercase tracking-wider">Full bins</p>
+              {% if notification_bins %}
+                {% for item in notification_bins %}
+                <a href="{{ url_for('bins.detail', bin_id=item.bin.id) }}" class="flex items-center gap-2 px-3 py-2.5 text-sm text-surface-700 hover:bg-surface-50 active:bg-surface-100 touch-manipulation" role="menuitem">
+                  <span class="status-dot status-{{ item.status }}"></span>
+                  <span class="truncate">{{ item.bin.name }}</span>
+                  <span class="text-surface-400 text-xs shrink-0">{{ item.fill_level }}%</span>
+                </a>
+                {% endfor %}
+              {% else %}
+                <p class="px-3 py-2 text-sm text-surface-500">No full bins</p>
+              {% endif %}
+              <a href="{{ url_for('main.dashboard') }}" class="block px-3 py-2.5 text-sm font-medium text-primary-600 hover:bg-primary-50 border-t border-surface-100 mt-1 touch-manipulation">View dashboard →</a>
+            </div>
+          </div>
+          {% endif %}
+          <button type="button" id="burger-btn" class="md:hidden p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center text-surface-600 hover:text-surface-800 hover:bg-surface-100 rounded-lg transition touch-manipulation" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+            <svg id="burger-icon" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+            <svg id="burger-close-icon" class="w-6 h-6 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+          <nav class="hidden md:flex items-center justify-end gap-1 lg:gap-4">
+          {% if current_user.is_authenticated %}
+            <a href="{{ url_for('main.dashboard') }}" class="text-surface-600 hover:text-primary-600 text-sm font-medium py-2 px-2 min-h-[44px] flex items-center touch-manipulation">Dashboard</a>
+            <a href="{{ url_for('bins.list_bins') }}" class="text-surface-600 hover:text-primary-600 text-sm font-medium py-2 px-2 min-h-[44px] flex items-center touch-manipulation">Bins</a>
+            <span class="text-surface-500 text-sm truncate max-w-[100px]">{{ current_user.username }}</span>
+            <a href="{{ url_for('auth.logout') }}" class="text-sm font-medium text-surface-600 hover:text-red-600 py-2 px-2 touch-manipulation min-h-[44px] flex items-center">Log out</a>
+          {% else %}
+            <a href="{{ url_for('auth.login') }}" class="text-sm font-medium text-primary-600 hover:text-primary-700 py-2 px-2 touch-manipulation min-h-[44px] flex items-center">Log in</a>
+            <a href="{{ url_for('auth.register') }}" class="rounded-lg bg-primary-500 px-3 sm:px-4 py-2.5 min-h-[44px] flex items-center text-sm font-medium text-white hover:bg-primary-600 shadow-sm touch-manipulation">Sign up</a>
+          {% endif %}
+          </nav>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop fixed inset-0 bg-black/50 z-40" aria-hidden="true"></div>
+  <aside id="sidebar" class="sidebar-drawer fixed left-0 top-0 bottom-0 w-[min(280px,85vw)] max-w-full bg-white border-r border-surface-200 shadow-xl z-50 pt-[env(safe-area-inset-top)] -translate-x-full" role="dialog" aria-label="Menu" aria-modal="true">
+    <div class="flex flex-col h-full overflow-y-auto">
+      <div class="flex items-center justify-between gap-2 p-4 border-b border-surface-100">
+        <span class="font-semibold text-surface-900">Menu</span>
+        <button type="button" id="sidebar-close-btn" class="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center text-surface-500 hover:bg-surface-100 rounded-lg touch-manipulation" aria-label="Close menu">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <nav class="flex flex-col p-3 gap-1">
+        {% if current_user.is_authenticated %}
+          <a href="{{ url_for('main.dashboard') }}" class="sidebar-link flex items-center gap-3 px-4 py-3 rounded-lg text-surface-700 hover:bg-surface-100 font-medium touch-manipulation min-h-[48px]">Dashboard</a>
+          <a href="{{ url_for('bins.list_bins') }}" class="sidebar-link flex items-center gap-3 px-4 py-3 rounded-lg text-surface-700 hover:bg-surface-100 font-medium touch-manipulation min-h-[48px]">Bins</a>
+          <div class="px-4 py-2 mt-2 border-t border-surface-100">
+            <p class="text-xs text-surface-500 truncate">{{ current_user.username }}</p>
+          </div>
+          <a href="{{ url_for('auth.logout') }}" class="sidebar-link flex items-center gap-3 px-4 py-3 rounded-lg text-red-600 hover:bg-red-50 font-medium touch-manipulation min-h-[48px] mt-auto">Log out</a>
+        {% else %}
+          <a href="{{ url_for('auth.login') }}" class="sidebar-link flex items-center gap-3 px-4 py-3 rounded-lg text-surface-700 hover:bg-surface-100 font-medium touch-manipulation min-h-[48px]">Log in</a>
+          <a href="{{ url_for('auth.register') }}" class="sidebar-link flex items-center gap-3 px-4 py-3 rounded-lg bg-primary-500 text-white hover:bg-primary-600 font-medium touch-manipulation min-h-[48px]">Sign up</a>
+        {% endif %}
+      </nav>
+    </div>
+  </aside>
+
+  <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 pb-[env(safe-area-inset-bottom)]">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="mb-4 sm:mb-6 space-y-2">
+          {% for category, message in messages %}
+            <div class="rounded-lg px-4 py-3 text-sm font-medium animate-fade-in
+              {% if category == 'success' %}bg-primary-50 text-primary-800 border border-primary-200
+              {% elif category == 'danger' %}bg-red-50 text-red-800 border border-red-200
+              {% elif category == 'warning' %}bg-amber-50 text-amber-800 border border-amber-200
+              {% else %}bg-surface-100 text-surface-800 border border-surface-200{% endif %}">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  {% endblock %}
+  {% block scripts %}{% endblock %}
+  <script>
+  (function() {
+    var wrap = document.getElementById('nav-notification-wrap');
+    if (wrap) {
+      var btn = document.getElementById('nav-notification-btn');
+      var dropdown = document.getElementById('nav-notification-dropdown');
+      if (btn && dropdown) {
+        btn.addEventListener('click', function() {
+          var isOpen = !dropdown.classList.contains('hidden');
+          dropdown.classList.toggle('hidden');
+          btn.setAttribute('aria-expanded', !isOpen);
+        });
+        document.addEventListener('click', function(e) {
+          if (wrap.contains(e.target)) return;
+          dropdown.classList.add('hidden');
+          btn.setAttribute('aria-expanded', 'false');
+        });
+      }
+    }
+
+    var sidebar = document.getElementById('sidebar');
+    var backdrop = document.getElementById('sidebar-backdrop');
+    var burgerBtn = document.getElementById('burger-btn');
+    var sidebarCloseBtn = document.getElementById('sidebar-close-btn');
+    var burgerIcon = document.getElementById('burger-icon');
+    var burgerCloseIcon = document.getElementById('burger-close-icon');
+    function openSidebar() {
+      if (!sidebar || !backdrop) return;
+      sidebar.classList.add('open');
+      backdrop.classList.add('sidebar-open');
+      backdrop.setAttribute('aria-hidden', 'false');
+      if (burgerBtn) burgerBtn.setAttribute('aria-expanded', 'true');
+      if (burgerIcon) burgerIcon.classList.add('hidden');
+      if (burgerCloseIcon) burgerCloseIcon.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+    }
+    function closeSidebar() {
+      if (!sidebar || !backdrop) return;
+      sidebar.classList.remove('open');
+      backdrop.classList.remove('sidebar-open');
+      backdrop.setAttribute('aria-hidden', 'true');
+      if (burgerBtn) burgerBtn.setAttribute('aria-expanded', 'false');
+      if (burgerIcon) burgerIcon.classList.remove('hidden');
+      if (burgerCloseIcon) burgerCloseIcon.classList.add('hidden');
+      document.body.style.overflow = '';
+    }
+    if (burgerBtn) burgerBtn.addEventListener('click', function() {
+      if (sidebar.classList.contains('open')) closeSidebar(); else openSidebar();
+    });
+    if (sidebarCloseBtn) sidebarCloseBtn.addEventListener('click', closeSidebar);
+    if (backdrop) backdrop.addEventListener('click', closeSidebar);
+    document.querySelectorAll('.sidebar-link').forEach(function(link) {
+      link.addEventListener('click', closeSidebar);
+    });
+    window.addEventListener('resize', function() {
+      if (window.innerWidth >= 768 && sidebar && sidebar.classList.contains('open')) closeSidebar();
+    });
+  })();
+  </script>
+</body>
+</html>
