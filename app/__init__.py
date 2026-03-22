@@ -62,4 +62,44 @@ def create_app(config_class=Config):
             "notification_count": len(full_bins),
         }
 
+    _start_esp32_poller(app)
+
     return app
+
+
+def _start_esp32_poller(app):
+    """Background thread that polls each ESP32 and stores readings."""
+    import os
+    if app.debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        return
+
+    import threading
+    import time as _time
+
+    def poll_loop():
+        interval = app.config.get("ESP32_POLL_INTERVAL", 10)
+        while True:
+            _time.sleep(interval)
+            try:
+                with app.app_context():
+                    from app.models import TrashBin, BinReading
+                    from app.services.esp32_client import get_esp32_bin_status
+                    bins = TrashBin.query.filter_by(is_active=True).all()
+                    for bin_obj in bins:
+                        try:
+                            data = get_esp32_bin_status(bin_obj.esp32_ip)
+                            if data and data.get("fill_level") is not None:
+                                reading = BinReading(
+                                    bin_id=bin_obj.id,
+                                    fill_level=data["fill_level"],
+                                    status=data["status"],
+                                )
+                                db.session.add(reading)
+                                db.session.commit()
+                        except Exception:
+                            db.session.rollback()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=poll_loop, daemon=True)
+    t.start()

@@ -11,4 +11,5 @@ class Config:
     SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL") or f"sqlite:///{BASE_DIR / 'instance' / 'waste_monitor.db'}"
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     MAX_BINS = 10  # Maximum number of trash bins
-    ESP32_REQUEST_TIMEOUT = 2  # seconds (short timeout so UI stays responsive)
+    ESP32_REQUEST_TIMEOUT = 3  # seconds
+    ESP32_POLL_INTERVAL = 10  # seconds between polling each ESP32

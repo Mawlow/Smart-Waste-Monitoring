@@ -5,7 +5,10 @@
   <div class="blurry-bg-image" aria-hidden="true"></div>
   <div class="blurry-bg-content animate-fade-in">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
-      <h1 class="text-2xl sm:text-3xl font-bold text-surface-900">Dashboard</h1>
+      <div class="flex items-center gap-3">
+        <h1 class="text-2xl sm:text-3xl font-bold text-surface-900">Dashboard</h1>
+        <span class="live-badge">LIVE</span>
+      </div>
       <a href="{{ url_for('bins.list_bins') }}" class="text-primary-600 font-medium hover:underline text-sm">Manage bins →</a>
     </div>
 
@@ -17,11 +20,11 @@
     {% else %}
     <div class="bg-white/90 backdrop-blur-sm rounded-2xl border border-surface-200 shadow-sm p-4 sm:p-8 overflow-hidden">
       <h2 class="text-lg font-semibold text-surface-800 mb-2 sm:mb-4">Bin fill level (candle chart)</h2>
-      <p class="text-sm text-surface-500 mb-3 sm:mb-4">Short green = empty · Tall red = full</p>
+      <p class="text-sm text-surface-500 mb-3 sm:mb-4">Green = empty · Orange = half full · Red = full. Red bins are shown in the notification icon (🔔) in the header.</p>
       <div class="h-56 min-h-[200px] sm:h-80 w-full max-w-full">
         <canvas id="dashboardCandleChart" aria-label="Bin fill level candle chart"></canvas>
       </div>
-      <div class="flex flex-wrap gap-4 mt-4 justify-center">
+      <div id="dashboard-legend" class="flex flex-wrap gap-4 mt-4 justify-center">
         {% for item in bin_statuses %}
         <a href="{{ url_for('bins.detail', bin_id=item.bin.id) }}" class="inline-flex items-center gap-2 text-sm font-medium text-surface-700 hover:text-primary-600">
           <span class="status-dot status-{{ item.status }}"></span>
@@ -29,18 +32,18 @@
         </a>
         {% endfor %}
       </div>
-      <p class="text-xs text-surface-400 text-center mt-4">
+      <p id="dashboard-last-update" class="text-xs text-surface-400 text-center mt-4">
         {% if bin_statuses and bin_statuses[0].last_reading and bin_statuses[0].last_reading.recorded_at %}
-          Last update: {{ bin_statuses[0].last_reading.recorded_at.strftime('%b %d, %H:%M') }} · Click a bin for details
+          Last update: {{ bin_statuses[0].last_reading.recorded_at.strftime('%b %d, %H:%M') }} · Auto-refreshing every 5s
         {% else %}
-          Showing mock data until ESP32 sends readings · Click a bin for details
+          Waiting for ESP32 readings · Auto-refreshing every 5s
         {% endif %}
       </p>
     </div>
 
     <div class="bg-white/90 backdrop-blur-sm rounded-2xl border border-surface-200 shadow-sm p-4 sm:p-6 mt-6">
       <h2 class="text-lg font-semibold text-surface-800 mb-2">Bin locations</h2>
-      <p class="text-sm text-surface-500 mb-3">Green = empty · Orange = half full · Red = full. Add lat/long in Bins → Edit to pin bins.</p>
+      <p class="text-sm text-surface-500 mb-3">Green = empty · Orange = half full · Red = full. Full (red) bins also appear in the notification icon. Add lat/long in Bins → Edit to pin bins.</p>
       <div class="mb-3">
         <input type="text" id="mapSearchInput" placeholder="Search location in Cebu" class="w-full rounded-lg border border-surface-300 px-3 py-2.5 min-h-[44px] text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 touch-manipulation" aria-label="Search location">
       </div>
@@ -54,121 +57,147 @@
 
 {% block scripts %}
 {% if bin_statuses %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
 (function() {
-  const mapBins = {{ map_bins | tojson }};
-  const statusColors = { empty: '#22c55e', half: '#f59e0b', full: '#ef4444', unknown: '#94a3b8' };
-  const el = document.getElementById('dashboardMap');
-  if (!el) return;
-  var cebu = [10.3157, 123.8854];
-  var zoom = 13;
-  var map = L.map('dashboardMap').setView(cebu, zoom);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
-  var bounds = [];
-  if (mapBins && mapBins.length > 0) {
-    mapBins.forEach(function(d) {
-      var lat = d.bin.latitude, lon = d.bin.longitude;
+  var mapBinsInit = {{ map_bins | tojson }};
+  var candleInit = {{ candle_data | tojson }};
+  var SC = { empty: '#22c55e', half: '#f59e0b', full: '#ef4444', unknown: '#94a3b8' };
+  var chart = null, map = null, mapMarkers = [];
+
+  /* ── Chart ── */
+  function initChart(data) {
+    var ctx = document.getElementById('dashboardCandleChart');
+    if (!ctx) return;
+    chart = new Chart(ctx.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: data.map(function(d) { return d.bin_name || d.name; }),
+        datasets: [{
+          label: 'Fill %',
+          data: data.map(function(d) { return d.fill_level != null ? d.fill_level : 0; }),
+          backgroundColor: data.map(function(d) { return SC[d.status] || SC.unknown; }),
+          borderColor: data.map(function(d) { return SC[d.status] || SC.unknown; }),
+          borderWidth: 1, borderRadius: 6, borderSkipped: false
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: {
+          x: { grid: { display: false }, ticks: { maxRotation: 25 } },
+          y: { min: 0, max: 100, ticks: { stepSize: 25 }, grid: { color: 'rgba(0,0,0,0.06)' } }
+        },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(c) { return c.parsed.y + '% full'; } } } }
+      }
+    });
+  }
+
+  function updateChart(bins) {
+    if (!chart) return;
+    chart.data.labels = bins.map(function(b) { return b.name; });
+    chart.data.datasets[0].data = bins.map(function(b) { return b.fill_level != null ? b.fill_level : 0; });
+    chart.data.datasets[0].backgroundColor = bins.map(function(b) { return SC[b.status] || SC.unknown; });
+    chart.data.datasets[0].borderColor = bins.map(function(b) { return SC[b.status] || SC.unknown; });
+    chart.update('none');
+  }
+
+  /* ── Map ── */
+  function initMap(bins) {
+    var el = document.getElementById('dashboardMap');
+    if (!el) return;
+    map = L.map('dashboardMap').setView([10.3157, 123.8854], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
+    updateMapMarkers(bins);
+    initMapSearch();
+  }
+
+  function updateMapMarkers(bins) {
+    if (!map) return;
+    mapMarkers.forEach(function(m) { map.removeLayer(m); });
+    mapMarkers = [];
+    var bounds = [];
+    bins.forEach(function(b) {
+      var lat = b.latitude || (b.bin && b.bin.latitude);
+      var lon = b.longitude || (b.bin && b.bin.longitude);
+      var name = b.name || (b.bin && b.bin.name);
+      var loc = b.location || (b.bin && b.bin.location);
+      var bid = b.id || (b.bin && b.bin.id);
+      var status = b.status || 'unknown';
+      var fill = b.fill_level;
       if (lat == null || lon == null) return;
       bounds.push([lat, lon]);
-      var color = statusColors[d.status] || statusColors.unknown;
+      var color = SC[status] || SC.unknown;
       var marker = L.circleMarker([lat, lon], { radius: 12, fillColor: color, color: '#fff', weight: 2, fillOpacity: 0.9 });
-      marker.bindPopup('<b>' + d.bin.name + '</b><br>' + d.bin.location + '<br><span style="color:' + color + '">' + (d.fill_level != null ? d.fill_level + '%' : '') + '</span>');
-      marker.on('click', function() { window.location.href = '{{ url_for("bins.detail", bin_id=0) }}'.replace('/0', '/' + d.bin.id); });
+      marker.bindPopup('<b>' + name + '</b><br>' + loc + '<br><span style="color:' + color + '">' + (fill != null ? fill + '%' : '') + '</span>');
+      marker.on('click', function() { window.location.href = '/bins/' + bid; });
       marker.addTo(map);
+      mapMarkers.push(marker);
     });
     if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
     else if (bounds.length === 1) map.setView(bounds[0], 15);
   }
 
-  var searchMarker = null;
-  function clearSearchMarker() {
-    if (searchMarker) { map.removeLayer(searchMarker); searchMarker = null; }
+  /* ── Map search ── */
+  function initMapSearch() {
+    var searchMarker = null;
+    function showMsg(msg, err) {
+      var el = document.getElementById('mapSearchMessage');
+      if (!el) return;
+      el.textContent = msg; el.classList.remove('hidden', 'text-red-600');
+      if (err) el.classList.add('text-red-600');
+    }
+    function search() {
+      var q = document.getElementById('mapSearchInput').value.trim();
+      if (!q) { showMsg('Enter a place name.', true); return; }
+      showMsg('Searching\u2026');
+      if (searchMarker) { map.removeLayer(searchMarker); searchMarker = null; }
+      fetch('https://nominatim.openstreetmap.org/search?q=' + encodeURIComponent(q + ', Cebu, Philippines') + '&format=json&limit=1&countrycodes=ph', { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (!data || !data.length) { showMsg('No results found in Cebu.', true); return; }
+          var r = data[0], lat = parseFloat(r.lat), lon = parseFloat(r.lon);
+          map.setView([lat, lon], 16);
+          searchMarker = L.circleMarker([lat, lon], { radius: 10, fillColor: '#3b82f6', color: '#fff', weight: 2, fillOpacity: 0.9 }).bindPopup('<b>' + (r.display_name || q) + '</b>').addTo(map);
+          showMsg('Found: ' + (r.display_name || q));
+        }).catch(function() { showMsg('Search failed. Try again.', true); });
+    }
+    var input = document.getElementById('mapSearchInput');
+    if (input) input.addEventListener('keydown', function(e) { if (e.key === 'Enter') search(); });
   }
-  function showMessage(msg, isError) {
-    var el = document.getElementById('mapSearchMessage');
+
+  /* ── Legend ── */
+  function updateLegend(bins) {
+    var el = document.getElementById('dashboard-legend');
     if (!el) return;
-    el.textContent = msg;
-    el.classList.remove('hidden', 'text-red-600');
-    if (isError) el.classList.add('text-red-600');
+    el.innerHTML = bins.map(function(b) {
+      return '<a href="/bins/' + b.id + '" class="inline-flex items-center gap-2 text-sm font-medium text-surface-700 hover:text-primary-600">'
+        + '<span class="status-dot status-' + (b.status || 'unknown') + '"></span>'
+        + b.name + (b.fill_level != null ? ' (' + b.fill_level + '%)' : '')
+        + '</a>';
+    }).join('');
   }
-  function searchLocation() {
-    var q = document.getElementById('mapSearchInput').value.trim();
-    if (!q) { showMessage('Enter a place name.', true); return; }
-    showMessage('Searching…');
-    clearSearchMarker();
-    var url = 'https://nominatim.openstreetmap.org/search?q=' + encodeURIComponent(q + ', Cebu, Philippines') + '&format=json&limit=1&countrycodes=ph';
-    fetch(url, { headers: { 'Accept': 'application/json' } })
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        if (!data || data.length === 0) { showMessage('No results found in Cebu.', true); return; }
-        var r = data[0];
-        var lat = parseFloat(r.lat), lon = parseFloat(r.lon);
-        map.setView([lat, lon], 16);
-        searchMarker = L.circleMarker([lat, lon], { radius: 10, fillColor: '#3b82f6', color: '#fff', weight: 2, fillOpacity: 0.9 })
-          .bindPopup('<b>' + (r.display_name || q) + '</b>').addTo(map);
-        showMessage('Found: ' + (r.display_name || q));
-      })
-      .catch(function() { showMessage('Search failed. Try again.', true); });
+
+  /* ── Auto-refresh ── */
+  function refresh() {
+    fetch('/api/bins', { credentials: 'same-origin' }).then(function(r) { return r.ok ? r.json() : null; }).then(function(bins) {
+      if (!bins) return;
+      updateChart(bins);
+      updateMapMarkers(bins);
+      updateLegend(bins);
+      var ts = document.getElementById('dashboard-last-update');
+      if (ts) ts.textContent = 'Last update: ' + new Date().toLocaleTimeString() + ' \u00b7 Auto-refreshing every 5s';
+    }).catch(function() {});
   }
-  document.getElementById('mapSearchInput').addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') searchLocation();
+
+  /* ── Init ── */
+  initChart(candleInit);
+  initMap(mapBinsInit);
+  var interval = setInterval(refresh, 5000);
+
+  if (window._spaCleanup) window._spaCleanup(function() {
+    clearInterval(interval);
+    if (chart) { chart.destroy(); chart = null; }
+    if (map) { map.remove(); map = null; }
   });
-})();
-</script>
-{% endif %}
-{% if candle_data %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script>
-(function() {
-  const candleData = {{ candle_data | tojson }};
-  const statusColors = { empty: '#22c55e', half: '#f59e0b', full: '#ef4444', unknown: '#94a3b8' };
-  const labels = candleData.map(function(d) { return d.bin_name; });
-  const values = candleData.map(function(d) { return d.fill_level; });
-  const colors = candleData.map(function(d) { return statusColors[d.status] || statusColors.unknown; });
-  const ctx = document.getElementById('dashboardCandleChart');
-  if (ctx) {
-    new Chart(ctx.getContext('2d'), {
-      type: 'bar',
-      data: {
-        labels: labels,
-        datasets: [{
-          label: 'Fill %',
-          data: values,
-          backgroundColor: colors,
-          borderColor: colors.map(function(c) { return c; }),
-          borderWidth: 1,
-          borderRadius: 6,
-          borderSkipped: false
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: { maxRotation: 25 }
-          },
-          y: {
-            min: 0,
-            max: 100,
-            ticks: { stepSize: 25 },
-            grid: { color: 'rgba(0,0,0,0.06)' }
-          }
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: function(ctx) { return ctx.parsed.y + '% full'; }
-            }
-          }
-        }
-      }
-    });
-  }
 })();
 </script>
 {% endif %}

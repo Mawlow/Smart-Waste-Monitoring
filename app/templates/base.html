@@ -21,6 +21,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     body { font-family: 'DM Sans', system-ui, sans-serif; }
     .card-hover { transition: transform 0.2s ease, box-shadow 0.2s ease; }
@@ -67,10 +70,31 @@
       .sidebar-backdrop.sidebar-open { opacity: 0; pointer-events: none; }
       .sidebar-drawer.open { transform: translateX(-100%); }
     }
+    #spa-progress {
+      position: fixed; top: 0; left: 0; height: 3px; z-index: 9999;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      transition: width 0.3s ease, opacity 0.2s ease;
+      pointer-events: none;
+    }
+    .live-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 600; color: #059669;
+      background: #ecfdf5; border: 1px solid #a7f3d0;
+      border-radius: 9999px; padding: 2px 8px;
+    }
+    .live-badge::before {
+      content: ''; width: 6px; height: 6px; border-radius: 50%;
+      background: #22c55e; animation: livePulse 2s infinite;
+    }
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(34,197,94,0.4); }
+      50% { opacity: 0.6; box-shadow: 0 0 0 4px rgba(34,197,94,0); }
+    }
   </style>
   {% block extra_head %}{% endblock %}
 </head>
 <body class="bg-surface-50 text-surface-800 antialiased min-h-screen min-h-[100dvh]">
+  <div id="spa-progress" style="width:0;opacity:0"></div>
   {% block body %}
   <header class="bg-white border-b border-surface-200 shadow-sm sticky top-0 z-40 safe-area-inset-top">
     <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
@@ -85,24 +109,24 @@
           <div class="relative" id="nav-notification-wrap">
             <button type="button" id="nav-notification-btn" class="relative p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center text-surface-500 hover:text-surface-700 hover:bg-surface-100 rounded-lg transition touch-manipulation" aria-label="Bin notifications" aria-expanded="false" aria-haspopup="true">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m-6 0H9" /></svg>
-              {% if notification_count > 0 %}
-              <span class="absolute top-1 right-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">{{ notification_count }}</span>
-              {% endif %}
+              <span id="nav-notif-badge" class="absolute top-1 right-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white {% if notification_count == 0 %}hidden{% endif %}">{{ notification_count }}</span>
             </button>
             <div id="nav-notification-dropdown" class="absolute right-0 mt-1 w-[min(280px,90vw)] max-h-[70vh] overflow-y-auto rounded-lg border border-surface-200 bg-white py-2 shadow-lg z-50 hidden" role="menu">
-              <p class="px-3 py-1.5 text-xs font-semibold text-surface-500 uppercase tracking-wider">Full bins</p>
-              {% if notification_bins %}
-                {% for item in notification_bins %}
-                <a href="{{ url_for('bins.detail', bin_id=item.bin.id) }}" class="flex items-center gap-2 px-3 py-2.5 text-sm text-surface-700 hover:bg-surface-50 active:bg-surface-100 touch-manipulation" role="menuitem">
-                  <span class="status-dot status-{{ item.status }}"></span>
-                  <span class="truncate">{{ item.bin.name }}</span>
-                  <span class="text-surface-400 text-xs shrink-0">{{ item.fill_level }}%</span>
-                </a>
-                {% endfor %}
-              {% else %}
-                <p class="px-3 py-2 text-sm text-surface-500">No full bins</p>
-              {% endif %}
-              <a href="{{ url_for('main.dashboard') }}" class="block px-3 py-2.5 text-sm font-medium text-primary-600 hover:bg-primary-50 border-t border-surface-100 mt-1 touch-manipulation">View dashboard →</a>
+              <div id="nav-notif-items">
+                <p class="px-3 py-1.5 text-xs font-semibold text-surface-500 uppercase tracking-wider">Full bins</p>
+                {% if notification_bins %}
+                  {% for item in notification_bins %}
+                  <a href="{{ url_for('bins.detail', bin_id=item.bin.id) }}" class="flex items-center gap-2 px-3 py-2.5 text-sm text-surface-700 hover:bg-surface-50 active:bg-surface-100 touch-manipulation" role="menuitem">
+                    <span class="status-dot status-{{ item.status }}"></span>
+                    <span class="truncate">{{ item.bin.name }}</span>
+                    <span class="text-surface-400 text-xs shrink-0">{{ item.fill_level }}%</span>
+                  </a>
+                  {% endfor %}
+                {% else %}
+                  <p class="px-3 py-2 text-sm text-surface-500">No full bins</p>
+                {% endif %}
+                <a href="{{ url_for('main.dashboard') }}" class="block px-3 py-2.5 text-sm font-medium text-primary-600 hover:bg-primary-50 border-t border-surface-100 mt-1 touch-manipulation">View dashboard →</a>
+              </div>
             </div>
           </div>
           {% endif %}
@@ -170,27 +194,12 @@
     {% block content %}{% endblock %}
   </main>
   {% endblock %}
-  {% block scripts %}{% endblock %}
+
+  <div id="page-scripts" hidden>{% block scripts %}{% endblock %}</div>
+
   <script>
   (function() {
-    var wrap = document.getElementById('nav-notification-wrap');
-    if (wrap) {
-      var btn = document.getElementById('nav-notification-btn');
-      var dropdown = document.getElementById('nav-notification-dropdown');
-      if (btn && dropdown) {
-        btn.addEventListener('click', function() {
-          var isOpen = !dropdown.classList.contains('hidden');
-          dropdown.classList.toggle('hidden');
-          btn.setAttribute('aria-expanded', !isOpen);
-        });
-        document.addEventListener('click', function(e) {
-          if (wrap.contains(e.target)) return;
-          dropdown.classList.add('hidden');
-          btn.setAttribute('aria-expanded', 'false');
-        });
-      }
-    }
-
+    /* ── Sidebar toggle ── */
     var sidebar = document.getElementById('sidebar');
     var backdrop = document.getElementById('sidebar-backdrop');
     var burgerBtn = document.getElementById('burger-btn');
@@ -228,6 +237,130 @@
     window.addEventListener('resize', function() {
       if (window.innerWidth >= 768 && sidebar && sidebar.classList.contains('open')) closeSidebar();
     });
+
+    /* ── Notification dropdown (event delegation) ── */
+    document.addEventListener('click', function(e) {
+      var btn = e.target.closest('#nav-notification-btn');
+      if (btn) {
+        var dd = document.getElementById('nav-notification-dropdown');
+        if (dd) { dd.classList.toggle('hidden'); btn.setAttribute('aria-expanded', dd.classList.contains('hidden') ? 'false' : 'true'); }
+        return;
+      }
+      var wrap = document.getElementById('nav-notification-wrap');
+      if (wrap && !wrap.contains(e.target)) {
+        var dd = document.getElementById('nav-notification-dropdown');
+        if (dd) dd.classList.add('hidden');
+      }
+    });
+
+    /* ── Live notification polling (every 10s) ── */
+    var notifTimer = null;
+    function pollNotifications() {
+      fetch('/api/alerts').then(function(r) { return r.ok ? r.json() : null; }).then(function(data) {
+        if (!data) return;
+        var badge = document.getElementById('nav-notif-badge');
+        if (badge) {
+          if (data.count > 0) { badge.textContent = data.count; badge.classList.remove('hidden'); }
+          else { badge.classList.add('hidden'); }
+        }
+        var items = document.getElementById('nav-notif-items');
+        if (!items) return;
+        var html = '<p class="px-3 py-1.5 text-xs font-semibold text-surface-500 uppercase tracking-wider">Full bins</p>';
+        if (data.full_bins.length) {
+          data.full_bins.forEach(function(b) {
+            html += '<a href="/bins/' + b.id + '" class="flex items-center gap-2 px-3 py-2.5 text-sm text-surface-700 hover:bg-surface-50 active:bg-surface-100 touch-manipulation" role="menuitem">'
+              + '<span class="status-dot status-full"></span>'
+              + '<span class="truncate">' + b.name + '</span>'
+              + '<span class="text-surface-400 text-xs shrink-0">' + b.fill_level + '%</span></a>';
+          });
+        } else {
+          html += '<p class="px-3 py-2 text-sm text-surface-500">No full bins</p>';
+        }
+        html += '<a href="/dashboard" class="block px-3 py-2.5 text-sm font-medium text-primary-600 hover:bg-primary-50 border-t border-surface-100 mt-1 touch-manipulation">View dashboard \u2192</a>';
+        items.innerHTML = html;
+      }).catch(function() {});
+    }
+    if (document.getElementById('nav-notification-btn')) {
+      notifTimer = setInterval(pollNotifications, 10000);
+    }
+
+    /* ── SPA Router ── */
+    if (window.history && window.history.pushState) {
+      var progress = document.getElementById('spa-progress');
+      var cleanups = [];
+      window._spaCleanup = function(fn) { cleanups.push(fn); };
+
+      function showProgress() {
+        if (!progress) return;
+        progress.style.transition = 'none'; progress.style.width = '0'; progress.style.opacity = '1';
+        requestAnimationFrame(function() { progress.style.transition = 'width 0.4s ease'; progress.style.width = '70%'; });
+      }
+      function hideProgress() {
+        if (!progress) return;
+        progress.style.width = '100%';
+        setTimeout(function() { progress.style.opacity = '0'; setTimeout(function() { progress.style.width = '0'; }, 200); }, 150);
+      }
+      function runCleanups() {
+        cleanups.forEach(function(fn) { try { fn(); } catch(e) {} });
+        cleanups = [];
+      }
+      function execScripts(container) {
+        var scripts = container.querySelectorAll('script');
+        for (var i = 0; i < scripts.length; i++) {
+          var old = scripts[i];
+          if (old.src) {
+            if (document.querySelector('script[src="' + old.src + '"]')) continue;
+            var s = document.createElement('script'); s.src = old.src; document.head.appendChild(s);
+          } else {
+            var s = document.createElement('script'); s.textContent = old.textContent; document.body.appendChild(s); s.remove();
+          }
+        }
+      }
+
+      function spaNavigate(url, push) {
+        showProgress();
+        fetch(url, { credentials: 'same-origin' }).then(function(res) {
+          if (res.redirected) { location.href = res.url; return null; }
+          if (!res.ok) { location.href = url; return null; }
+          return res.text();
+        }).then(function(html) {
+          if (!html) return;
+          runCleanups();
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          document.title = doc.title;
+          var newMain = doc.querySelector('main');
+          var curMain = document.querySelector('main');
+          if (newMain && curMain) {
+            curMain.innerHTML = newMain.innerHTML;
+            curMain.classList.remove('animate-fade-in');
+            void curMain.offsetWidth;
+            curMain.classList.add('animate-fade-in');
+          }
+          var newScripts = doc.getElementById('page-scripts');
+          if (newScripts) execScripts(newScripts);
+          if (push) history.pushState({ spa: true }, '', url);
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          hideProgress();
+        }).catch(function() { location.href = url; });
+      }
+
+      document.addEventListener('click', function(e) {
+        var link = e.target.closest('a[href]');
+        if (!link) return;
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        if (link.target && link.target !== '_self') return;
+        var href = link.getAttribute('href');
+        if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) return;
+        try { if (new URL(href, location.origin).origin !== location.origin) return; } catch(x) { return; }
+        if (href.indexOf('/auth/') !== -1) return;
+        e.preventDefault();
+        if (link.href === location.href) return;
+        spaNavigate(link.href, true);
+      });
+
+      window.addEventListener('popstate', function() { spaNavigate(location.href, false); });
+      history.replaceState({ spa: true }, '', location.href);
+    }
   })();
   </script>
 </body>

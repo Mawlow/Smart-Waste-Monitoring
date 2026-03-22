@@ -10,41 +10,16 @@ from config import Config
 
 bins_bp = Blueprint("bins", __name__)
 
-# Same mock as dashboard when bin has no readings
-MOCK_FILL_LEVELS = [15, 45, 70, 90]
-
-
-def _status_from_fill(fill_level):
-    if fill_level <= 25:
-        return "empty"
-    if fill_level <= 75:
-        return "half"
-    return "full"
-
-
-def _normalize_status(fill_level):
-    if fill_level is None:
-        return "unknown"
-    if fill_level <= 25:
-        return "empty"
-    if fill_level <= 75:
-        return "half"
-    return "full"
-
 
 @bins_bp.route("/")
 @login_required
 def list_bins():
     bins = TrashBin.query.order_by(TrashBin.id).all()
     bin_list = []
-    for i, bin_obj in enumerate(bins):
+    for bin_obj in bins:
         latest = bin_obj.latest_reading()
-        if latest:
-            fill_level = latest.fill_level
-            status = latest.status
-        else:
-            fill_level = MOCK_FILL_LEVELS[i % len(MOCK_FILL_LEVELS)]
-            status = _status_from_fill(fill_level)
+        fill_level = latest.fill_level if latest else None
+        status = latest.status if latest else "unknown"
         bin_list.append({"bin": bin_obj, "fill_level": fill_level, "status": status})
     return render_template("bins/list.html", bin_list=bin_list)
 

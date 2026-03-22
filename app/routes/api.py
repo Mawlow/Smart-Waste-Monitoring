@@ -16,6 +16,42 @@ def _reading_to_dict(r):
     }
 
 
+# --- Mobile app (MIT App Inventor): alerts without login ---
+
+@api_bp.route("/alerts")
+def alerts():
+    """
+    Public endpoint for mobile app: list bins that are currently FULL (need emptying).
+    No login required. Poll this from MIT App Inventor to show notifications.
+    Returns: { "full_bins": [...], "count": N, "message": "N bin(s) need emptying" }
+    """
+    bins = TrashBin.query.filter_by(is_active=True).order_by(TrashBin.id).all()
+    full_bins = []
+    for b in bins:
+        latest = b.latest_reading()
+        if latest and latest.status == "full":
+            full_bins.append({
+                "id": b.id,
+                "name": b.name,
+                "location": b.location,
+                "fill_level": latest.fill_level,
+                "status": latest.status,
+                "last_update": latest.recorded_at.isoformat() if latest.recorded_at else None,
+            })
+    count = len(full_bins)
+    if count == 0:
+        message = "No bins need emptying"
+    elif count == 1:
+        message = "1 bin needs emptying"
+    else:
+        message = f"{count} bins need emptying"
+    return jsonify({
+        "full_bins": full_bins,
+        "count": count,
+        "message": message,
+    })
+
+
 @api_bp.route("/bins")
 @login_required
 def list_bins():
@@ -29,11 +65,32 @@ def list_bins():
             "name": b.name,
             "location": b.location,
             "esp32_ip": b.esp32_ip,
+            "latitude": b.latitude,
+            "longitude": b.longitude,
             "fill_level": latest.fill_level if latest else None,
             "status": latest.status if latest else "unknown",
             "last_update": latest.recorded_at.isoformat() if latest and latest.recorded_at else None,
         })
     return jsonify(out)
+
+
+@api_bp.route("/bins/<int:bin_id>")
+@login_required
+def bin_detail(bin_id):
+    """Return a single bin with its latest reading."""
+    bin_obj = TrashBin.query.get_or_404(bin_id)
+    latest = bin_obj.latest_reading()
+    return jsonify({
+        "id": bin_obj.id,
+        "name": bin_obj.name,
+        "location": bin_obj.location,
+        "esp32_ip": bin_obj.esp32_ip,
+        "latitude": bin_obj.latitude,
+        "longitude": bin_obj.longitude,
+        "fill_level": latest.fill_level if latest else None,
+        "status": latest.status if latest else "unknown",
+        "last_update": latest.recorded_at.isoformat() if latest and latest.recorded_at else None,
+    })
 
 
 @api_bp.route("/bins/<int:bin_id>/readings")

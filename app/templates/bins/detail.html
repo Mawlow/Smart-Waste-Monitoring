@@ -5,7 +5,10 @@
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
     <div class="min-w-0">
       <a href="{{ url_for('bins.list_bins') }}" class="text-sm text-surface-500 hover:text-primary-600 mb-2 inline-block touch-manipulation">← Bins</a>
-      <h1 class="text-xl sm:text-3xl font-bold text-surface-900 break-words">{{ bin.name }}</h1>
+      <div class="flex items-center gap-3">
+        <h1 class="text-xl sm:text-3xl font-bold text-surface-900 break-words">{{ bin.name }}</h1>
+        <span class="live-badge">LIVE</span>
+      </div>
       <p class="text-surface-500 break-words">{{ bin.location }}</p>
     </div>
     <form method="post" action="{{ url_for('bins.refresh', bin_id=bin.id) }}" class="w-full sm:w-auto">
@@ -18,29 +21,27 @@
       <h2 class="font-semibold text-surface-900 mb-4">Current status</h2>
       <div class="flex flex-wrap items-center gap-6">
         <div class="flex items-center gap-2">
-          <span class="status-dot status-{{ status }}"></span>
-          <span class="font-medium capitalize">{{ status }}</span>
+          <span id="detail-status-dot" class="status-dot status-{{ status }}"></span>
+          <span id="detail-status-text" class="font-medium capitalize">{{ status }}</span>
         </div>
-        {% if fill_level is not none %}
-        <div class="flex-1 w-full min-w-0">
+        <div id="detail-fill-wrap" class="flex-1 w-full min-w-0{% if fill_level is none %} hidden{% endif %}">
           <div class="flex justify-between text-sm text-surface-500 mb-1">
             <span>Fill level</span>
-            <span>{{ fill_level }}%</span>
+            <span id="detail-fill-pct">{{ fill_level if fill_level is not none else 0 }}%</span>
           </div>
           <div class="h-3 rounded-full bg-surface-200 overflow-hidden">
-            <div class="h-full rounded-full transition-all duration-500
+            <div id="detail-fill-bar" class="h-full rounded-full transition-all duration-500
               {% if status == 'empty' %}bg-green-500
               {% elif status == 'half' %}bg-amber-500
-              {% else %}bg-red-500{% endif %}" style="width: {{ fill_level }}%"></div>
+              {% else %}bg-red-500{% endif %}" style="width: {{ fill_level if fill_level is not none else 0 }}%"></div>
           </div>
         </div>
-        {% endif %}
       </div>
-      <p class="text-sm text-surface-400 mt-4">
+      <p id="detail-last-update" class="text-sm text-surface-400 mt-4">
         {% if last_reading and last_reading.recorded_at %}
-          Last update: {{ last_reading.recorded_at.strftime('%b %d, %Y at %H:%M') }}
+          Last update: {{ last_reading.recorded_at.strftime('%b %d, %Y at %H:%M') }} · Auto-refreshing
         {% else %}
-          No readings yet. Use "Refresh from ESP32" or let the device send data via API.
+          No readings yet. Server polls the ESP32 every 10s, or click "Refresh from ESP32".
         {% endif %}
       </p>
     </div>
@@ -56,54 +57,108 @@
     <div class="h-56 min-h-[200px] sm:h-80 w-full max-w-full">
       <canvas id="levelChart" aria-label="Waste level history"></canvas>
     </div>
-    <p class="text-xs text-surface-400 mt-3">Historical readings (last 50). New data appears when ESP32 sends updates or you click Refresh.</p>
+    <p class="text-xs text-surface-400 mt-3">Historical readings (last 50). Auto-refreshing every 5 seconds.</p>
   </div>
 </div>
+{% endblock %}
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% block scripts %}
 <script>
 (function() {
-  const readings = {{ readings | tojson }};
-  const labels = readings.map(r => {
-    const d = r.recorded_at ? new Date(r.recorded_at) : null;
-    return d ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
-  });
-  const data = readings.map(r => r.fill_level != null ? r.fill_level : 0);
+  var BIN_ID = {{ bin.id }};
+  var initReadings = {{ readings | tojson }};
+  var barColors = { empty: 'bg-green-500', half: 'bg-amber-500', full: 'bg-red-500', unknown: 'bg-surface-400' };
+  var chart = null;
 
-  const ctx = document.getElementById('levelChart').getContext('2d');
-  new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: labels,
-      datasets: [{
-        label: 'Fill level %',
-        data: data,
-        borderColor: '#10b981',
-        backgroundColor: 'rgba(16, 185, 129, 0.1)',
-        fill: true,
-        tension: 0.3,
-        pointRadius: data.length <= 20 ? 4 : 2,
-        pointBackgroundColor: '#10b981'
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: {
-          min: 0,
-          max: 100,
-          ticks: { stepSize: 25 },
-          grid: { color: 'rgba(0,0,0,0.06)' }
-        },
-        x: {
-          grid: { display: false }
-        }
+  /* ── Chart ── */
+  function makeLabels(readings) {
+    return readings.map(function(r) {
+      if (!r.recorded_at) return '';
+      var d = new Date(r.recorded_at);
+      return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    });
+  }
+
+  function initChart(readings) {
+    var ctx = document.getElementById('levelChart');
+    if (!ctx) return;
+    var data = readings.map(function(r) { return r.fill_level != null ? r.fill_level : 0; });
+    chart = new Chart(ctx.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: makeLabels(readings),
+        datasets: [{
+          label: 'Fill level %', data: data,
+          borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)',
+          fill: true, tension: 0.3,
+          pointRadius: data.length <= 20 ? 4 : 2, pointBackgroundColor: '#10b981'
+        }]
       },
-      plugins: {
-        legend: { display: false }
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: {
+          y: { min: 0, max: 100, ticks: { stepSize: 25 }, grid: { color: 'rgba(0,0,0,0.06)' } },
+          x: { grid: { display: false } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+  }
+
+  function updateChart(readings) {
+    if (!chart) return;
+    chart.data.labels = makeLabels(readings);
+    chart.data.datasets[0].data = readings.map(function(r) { return r.fill_level != null ? r.fill_level : 0; });
+    chart.data.datasets[0].pointRadius = readings.length <= 20 ? 4 : 2;
+    chart.update('none');
+  }
+
+  /* ── Status panel ── */
+  function updateStatus(binData) {
+    var dot = document.getElementById('detail-status-dot');
+    var txt = document.getElementById('detail-status-text');
+    var pct = document.getElementById('detail-fill-pct');
+    var bar = document.getElementById('detail-fill-bar');
+    var wrap = document.getElementById('detail-fill-wrap');
+    var ts = document.getElementById('detail-last-update');
+    if (!dot || !txt) return;
+    var s = binData.status || 'unknown';
+    dot.className = 'status-dot status-' + s;
+    txt.textContent = s;
+    if (binData.fill_level != null) {
+      if (wrap) wrap.classList.remove('hidden');
+      if (pct) pct.textContent = binData.fill_level + '%';
+      if (bar) {
+        bar.style.width = binData.fill_level + '%';
+        bar.className = 'h-full rounded-full transition-all duration-500 ' + (barColors[s] || barColors.unknown);
       }
     }
+    if (ts && binData.last_update) {
+      var d = new Date(binData.last_update);
+      ts.textContent = 'Last update: ' + d.toLocaleString() + ' \u00b7 Auto-refreshing';
+    }
+  }
+
+  /* ── Polling ── */
+  function refresh() {
+    fetch('/api/bins/' + BIN_ID + '/readings?limit=50', { credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(data) { if (data && data.readings) updateChart(data.readings); })
+      .catch(function() {});
+
+    fetch('/api/bins/' + BIN_ID, { credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(data) { if (data) updateStatus(data); })
+      .catch(function() {});
+  }
+
+  /* ── Init ── */
+  initChart(initReadings);
+  var interval = setInterval(refresh, 5000);
+
+  if (window._spaCleanup) window._spaCleanup(function() {
+    clearInterval(interval);
+    if (chart) { chart.destroy(); chart = null; }
   });
 })();
 </script>

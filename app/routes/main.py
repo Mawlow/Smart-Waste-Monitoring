@@ -6,11 +6,10 @@ from app.models import TrashBin
 
 main_bp = Blueprint("main", __name__)
 
-# Mock fill levels when bin has no real data (short green → long red)
-MOCK_FILL_LEVELS = [15, 45, 70, 90]
-
 
 def _status_from_fill(fill_level):
+    if fill_level is None:
+        return "unknown"
     if fill_level <= 25:
         return "empty"
     if fill_level <= 75:
@@ -29,14 +28,10 @@ def dashboard():
     bins = TrashBin.query.filter_by(is_active=True).order_by(TrashBin.id).all()
     bin_statuses = []
     candle_data = []
-    for i, bin_obj in enumerate(bins):
+    for bin_obj in bins:
         latest = bin_obj.latest_reading()
-        if latest:
-            fill_level = latest.fill_level
-            status = latest.status
-        else:
-            fill_level = MOCK_FILL_LEVELS[i % len(MOCK_FILL_LEVELS)]
-            status = _status_from_fill(fill_level)
+        fill_level = latest.fill_level if latest else None
+        status = latest.status if latest else "unknown"
         bin_statuses.append({
             "bin": bin_obj,
             "fill_level": fill_level,
@@ -46,7 +41,7 @@ def dashboard():
         candle_data.append({
             "bin_id": bin_obj.id,
             "bin_name": bin_obj.name,
-            "fill_level": fill_level if fill_level is not None else MOCK_FILL_LEVELS[i % len(MOCK_FILL_LEVELS)],
+            "fill_level": fill_level if fill_level is not None else 0,
             "status": status,
         })
     # Bins with lat/long for map (pin color = status: green/orange/red); JSON-serializable for template
@@ -65,3 +60,5 @@ def dashboard():
         candle_data=candle_data,
         map_bins=map_bins,
     )
+
+
